@@ -10,6 +10,7 @@ import (
 	configCmd "github.com/zkhvan/z/pkg/cmd/config"
 	"github.com/zkhvan/z/pkg/cmd/plugin"
 	projectCmd "github.com/zkhvan/z/pkg/cmd/project"
+	rexCmd "github.com/zkhvan/z/pkg/cmd/rex"
 	shellCmd "github.com/zkhvan/z/pkg/cmd/shell"
 	tmuxCmd "github.com/zkhvan/z/pkg/cmd/tmux"
 	versionCmd "github.com/zkhvan/z/pkg/cmd/version"
@@ -46,6 +47,7 @@ func NewCmdRoot(f *cmdutil.Factory, version, date string) (*cobra.Command, error
 	// Commands
 	cmd.AddCommand(versionCmd.NewCmdVersion(f, version, date))
 	cmd.AddCommand(tmuxCmd.NewCmdTmux(f))
+	cmd.AddCommand(rexCmd.NewCmdRex(f))
 	cmd.AddCommand(projectCmd.NewCmdProject(f))
 	cmd.AddCommand(configCmd.NewCmdConfig(f))
 	cmd.AddCommand(shellCmd.NewCmdShell(f))

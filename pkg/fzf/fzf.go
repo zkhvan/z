@@ -22,6 +22,7 @@ type Options[T any] struct {
 	Iterator func(item T, index int) string
 	Bindings []Binding[T]
 	Header   string
+	Prompt   string
 }
 
 type Option[T any] func(*Options[T])
@@ -41,6 +42,10 @@ func WithBinding[T any](key string, action func(item T) error) Option[T] {
 	}
 }
 
+func WithPrompt[T any](prompt string) Option[T] {
+	return func(opts *Options[T]) { opts.Prompt = prompt }
+}
+
 func WithHeader[T any](header string) Option[T] {
 	return func(opts *Options[T]) {
 		opts.Header = header
@@ -49,11 +54,10 @@ func WithHeader[T any](header string) Option[T] {
 
 func One[T any](
 	ctx context.Context,
-	items []T,
+	source Source[T],
 	options ...Option[T],
 ) (T, error) {
 	var t T
-
 	opts := &Options[T]{}
 	for _, option := range options {
 		option(opts)
@@ -65,12 +69,7 @@ func One[T any](
 		}
 	}
 
-	inputs := make([]string, 0, len(items))
-	for index, item := range items {
-		inputs = append(inputs, opts.Iterator(item, index))
-	}
-
-	args := []string{"--bind", "enter:become(echo {+n})"}
+	args := []string{"--no-multi", "--exit-0", "--bind", "enter:become(echo {+n})"}
 	if len(opts.Bindings) > 0 {
 		for _, binding := range opts.Bindings {
 			args = append(args, "--bind")
@@ -78,6 +77,9 @@ func One[T any](
 		}
 	}
 
+	if opts.Prompt != "" {
+		args = append(args, "--prompt", opts.Prompt)
+	}
 	if opts.Header != "" {
 		args = append(args, "--header", opts.Header)
 	}
@@ -89,12 +91,37 @@ func One[T any](
 	)
 
 	var out bytes.Buffer
-	cmd.Stdin = bytes.NewBufferString(strings.Join(inputs, "\n"))
 	cmd.Stderr = os.Stderr
 	cmd.Stdout = &out
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return t, err
+	}
+	if err = cmd.Start(); err != nil {
+		return t, err
+	}
 
-	if err := cmd.Run(); err != nil {
-		if cmd.ProcessState.ExitCode() == 130 {
+	var items []T
+	readCtx, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() {
+		defer in.Close()
+		done <- source(readCtx, func(item T) bool {
+			line := strings.ReplaceAll(opts.Iterator(item, len(items)), "\n", " ")
+			if _, writeErr := fmt.Fprintln(in, line); writeErr != nil {
+				return false
+			}
+			items = append(items, item)
+			return true
+		})
+	}()
+	err = cmd.Wait()
+	cancel()
+	if sourceErr := <-done; sourceErr != nil && !errors.Is(sourceErr, context.Canceled) {
+		return t, sourceErr
+	}
+	if err != nil {
+		if cmd.ProcessState != nil && (cmd.ProcessState.ExitCode() == 130 || cmd.ProcessState.ExitCode() == 1) {
 			return t, ErrCanceled
 		}
 
@@ -106,6 +133,10 @@ func One[T any](
 	index, err := strconv.Atoi(parts[0])
 	if err != nil {
 		return t, fmt.Errorf("error parsing zero-based index %q: %w", selected, err)
+	}
+
+	if index < 0 || index >= len(items) {
+		return t, fmt.Errorf("fzf returned invalid index %d for %d items", index, len(items))
 	}
 
 	if len(parts) > 1 {

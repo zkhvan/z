@@ -16,6 +16,7 @@ import (
 	"github.com/zkhvan/z/pkg/gh"
 	"github.com/zkhvan/z/pkg/iolib"
 	"github.com/zkhvan/z/pkg/project"
+	"github.com/zkhvan/z/pkg/rex"
 	"github.com/zkhvan/z/pkg/tmux"
 )
 
@@ -28,6 +29,7 @@ type Options struct {
 	Remote       bool
 	Local        bool
 	Tmux         bool
+	Rex          bool
 }
 
 func NewCmdSelect(f *cmdutil.Factory, projectOpts *internal.ProjectOptions) *cobra.Command {
@@ -42,8 +44,8 @@ func NewCmdSelect(f *cmdutil.Factory, projectOpts *internal.ProjectOptions) *cob
 		Short: "Select a project interactively",
 		Long: heredoc.Doc(`
 			Interactively select a project from the list of known projects
-			using a fuzzy finder. Outputs the selected project's absolute path
-			to stdout.
+			using a fuzzy finder. By default, print a directory change for
+			the shell wrapper. Use --rex or --tmux to open a session instead.
 		`),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.Complete(cmd, args); err != nil {
@@ -57,6 +59,8 @@ func NewCmdSelect(f *cmdutil.Factory, projectOpts *internal.ProjectOptions) *cob
 	cmd.Flags().BoolVar(&opts.Remote, "remote", true, "List remote projects")
 	cmd.Flags().BoolVar(&opts.Local, "local", true, "List local projects")
 	cmd.Flags().BoolVar(&opts.Tmux, "tmux", false, "Open in tmux")
+	cmd.Flags().BoolVar(&opts.Rex, "rex", false, "Open in Rex")
+	cmd.MarkFlagsMutuallyExclusive("tmux", "rex")
 
 	return cmd
 }
@@ -126,7 +130,7 @@ func (opts *Options) Run(ctx context.Context) error {
 	}
 
 	header := "CTRL-Y: Yank | ALT-ENTER: View in browser"
-	if opts.Tmux {
+	if opts.Tmux || opts.Rex {
 		header = fmt.Sprintf("ENTER: Change session | %s", header)
 	} else {
 		header = fmt.Sprintf("ENTER: Change directory | %s", header)
@@ -135,7 +139,7 @@ func (opts *Options) Run(ctx context.Context) error {
 
 	proj, err := fzf.One(
 		ctx,
-		results,
+		fzf.FromSlice(results),
 		fzfOpts...,
 	)
 	if errors.Is(err, fzf.ErrCanceled) {
@@ -154,6 +158,13 @@ func (opts *Options) Run(ctx context.Context) error {
 	}
 
 	if shouldCD {
+		if opts.Rex {
+			return rex.NewService().OpenSession(
+				ctx,
+				proj.LocalID,
+				proj.AbsolutePath,
+			)
+		}
 		if opts.Tmux {
 			return tmux.NewSession(ctx, &tmux.NewOptions{
 				Name: proj.LocalID,

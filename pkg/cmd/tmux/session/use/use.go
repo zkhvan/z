@@ -36,7 +36,7 @@ func (opts *Options) Run(ctx context.Context) error {
 		return err
 	}
 
-	session, err := fzf.One(ctx, sessions, fzf.WithIterator(sessionByName))
+	session, err := fzf.One(ctx, fzf.FromSlice(sessions), fzf.WithIterator(sessionByName))
 	if errors.Is(err, fzf.ErrCanceled) {
 		return nil
 	}
